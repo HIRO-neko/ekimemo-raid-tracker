@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#172554">
+<title>レイド進捗管理</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;color:#172033;background:#f3f5f9}
+*{box-sizing:border-box}body{margin:0;padding:14px 12px 32px;max-width:620px;margin-inline:auto}
+h1{font-size:1.35rem;margin:8px 0 14px}.card{background:white;border-radius:16px;padding:15px;margin:12px 0;box-shadow:0 2px 10px #14213d0c}
+.kicker{font-size:.82rem;color:#64748b}.big{font-size:2rem;font-weight:750;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin:3px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metric{background:#f7f8fb;border-radius:12px;padding:10px}
+label{display:block;font-size:.9rem;font-weight:650;margin:10px 0 5px}
+input,select{width:100%;font:inherit;padding:12px;border:1px solid #cbd5e1;border-radius:10px;background:white;color:#172033}
+input[type=checkbox]{width:20px;height:20px;vertical-align:middle;margin:0 8px 0 0}
+.checks{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:10px}
+.check{background:#f7f8fb;border-radius:10px;padding:10px 7px;font-size:.85rem}
+button{font:inherit;border:0;border-radius:11px;padding:12px 14px;font-weight:700;cursor:pointer}
+.primary{background:#1d4ed8;color:white;width:100%;margin-top:14px}
+.secondary{background:#e8edf5;color:#24324a}.danger{background:#fee2e2;color:#991b1b}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
+.small{font-size:.82rem;color:#64748b;line-height:1.5}.entry{border-top:1px solid #e5eaf1;padding:10px 0}
+.entry:first-child{border-top:0}.entry strong{font-variant-numeric:tabular-nums}
+.pill{display:inline-block;border-radius:99px;background:#eaf0ff;color:#1e40af;padding:3px 8px;font-size:.75rem;margin-right:5px}
+.progress{height:10px;background:#e5eaf1;border-radius:99px;overflow:hidden;margin-top:8px}.bar{height:100%;background:#2563eb;width:0%}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<h1>レイド進捗管理</h1>
+<section class="card">
+ <div class="kicker">残り必要ダメージ量（通常個体換算）</div>
+ <div class="big" id="remaining">21,112,000</div>
+ <div class="progress"><div class="bar" id="bar"></div></div>
+ <div class="small" id="progressText">初期値からの削減：0</div>
+ <div class="grid" style="margin-top:12px">
+  <div class="metric"><div class="kicker">累計削減量</div><strong id="totalReduced">0</strong></div>
+  <div class="metric"><div class="kicker">ゼリー消費</div><strong id="totalJelly">0個</strong></div>
+  <div class="metric"><div class="kicker">1ゼリーあたり</div><strong id="perJelly">—</strong></div>
+  <div class="metric"><div class="kicker">残り費用目安</div><strong id="cost">—</strong></div>
+ </div>
+</section>
+<section class="card">
+ <h2 style="font-size:1.08rem;margin:0">今回の記録を追加</h2>
+ <label for="kind">個体</label>
+ <select id="kind"><option value="normal">通常個体</option><option value="enhanced">強化個体</option><option value="jinushi">ジヌシボス</option></select>
+ <label for="damage">実際に与えたダメージ量（合計）</label>
+ <input id="damage" type="number" min="0" step="1" inputmode="numeric" placeholder="例：3927">
+ <div class="checks">
+  <label class="check"><input type="checkbox" id="rescue">救援</label>
+  <label class="check"><input type="checkbox" id="fa">FA</label>
+  <label class="check"><input type="checkbox" id="la">LA</label>
+ </div>
+ <label for="jelly">今回使ったゼリー数</label>
+ <input id="jelly" type="number" min="0" step="1" inputmode="numeric" placeholder="例：1">
+ <p class="small">攻撃分は通常1倍・強化4/3倍・ジヌシ40/27倍で通常個体換算。ボーナスは通常（救援660／FA1,330／LA4,000）、強化（830／1,660／5,000）。ジヌシは救援・FAなし、LA300ptを通常個体換算して約6,667として計算します。</p>
+ <button class="primary" id="add">この記録を反映</button>
+ <div class="small" id="preview" style="margin-top:10px">今回の削減量：—</div>
+</section>
+<section class="card">
+ <div class="row"><h2 style="font-size:1.08rem;margin:0">記録履歴</h2><button class="secondary" id="undo">直前を取り消す</button></div>
+ <div id="history" class="small" style="margin-top:8px">まだ記録がありません。</div>
+ <div class="row" style="margin-top:12px"><button class="secondary" id="export">CSVを書き出す</button><button class="danger" id="reset">全記録をリセット</button></div>
+ <p class="small">記録はこのブラウザ内に保存されます。ブラウザのデータ削除や別端末への変更で消える場合があるため、必要に応じてCSVを保存してください。</p>
+</section>
+<script>
+const KEY='raidTracker_v1';
+const initial=21112000;
+let state={remaining:initial,records:[]};
+try{const saved=JSON.parse(localStorage.getItem(KEY));if(saved&&Number.isFinite(saved.remaining)&&Array.isArray(saved.records))state=saved;}catch(e){}
+const $=id=>document.getElementById(id);
+const fmt=n=>Math.round(n).toLocaleString('ja-JP');
+const save=()=>localStorage.setItem(KEY,JSON.stringify(state));
+function calc(){
+ const kind=$('kind').value;
+ const enhanced=kind==='enhanced', jinushi=kind==='jinushi';
+ const damage=Math.max(0,Number($('damage').value)||0);
+ // 通常個体換算：通常1倍、強化4/3倍、ジヌシ(20000/300000)/(900/20000)=40/27倍
+ const base=kind==='normal'?damage:kind==='enhanced'?Math.floor(damage*4/3):Math.floor(damage*40/27);
+ const bonus=(jinushi?0:($('rescue').checked?(enhanced?830:660):0)
+            +($('fa').checked?(enhanced?1660:1330):0))
+            +($('la').checked?(jinushi?Math.round(300/0.045):enhanced?5000:4000):0);
+ return {base,bonus,total:base+bonus};
+}
+function updatePreview(){const c=calc();$('preview').textContent='今回の削減量：'+fmt(c.total)+'（攻撃換算 '+fmt(c.base)+' ＋ ボーナス '+fmt(c.bonus)+'）';}
+function render(){
+ $('remaining').textContent=fmt(state.remaining);
+ const reduced=initial-state.remaining;
+ $('totalReduced').textContent=fmt(reduced);
+ const jelly=state.records.reduce((s,r)=>s+r.jelly,0);
+ const per=jelly?reduced/jelly:0;
+ $('totalJelly').textContent=fmt(jelly)+'個';
+ $('perJelly').textContent=jelly?fmt(per):'—';
+ $('cost').textContent=jelly?('約'+fmt(Math.ceil(state.remaining/per/60)*3000)+'円'):'—';
+ const pct=Math.max(0,Math.min(100,reduced/initial*100));
+ $('bar').style.width=pct+'%';
+ $('progressText').textContent='初期値からの削減：'+fmt(reduced)+'（'+pct.toFixed(2)+'%）';
+ $('history').innerHTML=state.records.length?state.records.slice().reverse().map((r,i)=>{
+  const date=new Date(r.time).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  return `<div class="entry"><div><span class="pill">${r.kind==='enhanced'?'強化':r.kind==='jinushi'?'ジヌシ':'通常'}</span>${date}</div><div>ダメージ ${fmt(r.damage)} ／ 攻撃換算 ${fmt(r.base)} ＋ ボーナス ${fmt(r.bonus)} = <strong>${fmt(r.total)}</strong></div><div>ゼリー ${r.jelly}個　残り ${fmt(r.remaining)}</div></div>`;
+ }).join(''):'まだ記録がありません。';
+}
+$('kind').addEventListener('change',()=>{
+ const jinushi=$('kind').value==='jinushi';
+ $('rescue').disabled=jinushi;$('fa').disabled=jinushi;
+ $('rescue').checked=false;$('fa').checked=false;
+ $('preview').textContent=jinushi?'ジヌシボス：救援・FAボーナスなし。LAは300ptを通常個体換算して約6,667として計算します。':'';
+ updatePreview();
+ });
+['damage','rescue','fa','la'].forEach(id=>$(id).addEventListener('input',updatePreview));
+$('add').onclick=()=>{
+ const damage=Number($('damage').value);
+ if(!Number.isFinite(damage)||damage<=0){alert('ダメージ量を入力してください。');return;}
+ const c=calc(),jelly=Math.max(0,Math.floor(Number($('jelly').value)||0));
+ state.remaining=Math.max(0,state.remaining-c.total);
+ state.records.push({time:Date.now(),kind:$('kind').value,damage,base:c.base,bonus:c.bonus,total:c.total,jelly,remaining:state.remaining});
+ save();render();
+ $('damage').value='';$('jelly').value='';['rescue','fa','la'].forEach(id=>$(id).checked=false);updatePreview();
+};
+$('undo').onclick=()=>{if(!state.records.length)return;const r=state.records.pop();state.remaining+=r.total;save();render();};
+$('reset').onclick=()=>{if(!confirm('全記録を削除して初期値に戻します。よろしいですか？'))return;state={remaining:initial,records:[]};save();render();};
+$('export').onclick=()=>{
+ const rows=[['日時','個体','実ダメージ','攻撃換算','ボーナス','削減量','ゼリー','記録後残り']];
+ state.records.forEach(r=>rows.push([new Date(r.time).toLocaleString('ja-JP'),r.kind==='enhanced'?'強化':r.kind==='jinushi'?'ジヌシ':'通常',r.damage,r.base,r.bonus,r.total,r.jelly,r.remaining]));
+ const csv='\ufeff'+rows.map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='raid-progress.csv';a.click();URL.revokeObjectURL(a.href);
+};
+render();updatePreview();
+</script>
+</body></html>
